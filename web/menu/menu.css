@@ -174,3 +174,13 @@ h1 { margin: 0; font-size: clamp(40px, 6vw, 72px); line-height: 1; letter-spacin
 @media (prefers-contrast: more) {
   .glass, .sheet { background: var(--page); box-shadow: 0 0 0 1px var(--ink-soft); }
 }
+/* The public site's own game files (menu/own-files.ts). */
+.files { margin-top: 14px; flex-direction: column; align-items: stretch; }
+.files .hint { margin: 0 0 8px; font-size: 13px; }
+.files-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.paths { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0 0 10px; font-size: 12.5px; color: var(--ink-soft); }
+.paths dt { font-weight: 500; }
+.paths dd { margin: 0; overflow-wrap: anywhere; }
+.paths code, #your-files code { font: 12px/1.4 var(--mono); }
+#your-files ol { padding-left: 18px; margin: 6px 0 10px; font-size: 13px; color: var(--ink-soft); }
+#your-files li { margin-bottom: 4px; }

@@ -21,11 +21,20 @@ function checkAsset(release, name, filename, contentType) {
   }
 }
 
+/** The public site's releases: no game files; each player picks their own (web/menu/own-files.ts). */
+export const OWN_FILES = "horizon-own-files";
+
 export function validateRelease(release) {
   if (release?.format !== 1 || !/^[a-f0-9]{64}$/.test(release.id)) {
     throw new Error("Unsupported or invalid game release");
   }
-  for (const [name, [filename, contentType]] of Object.entries(filenames)) checkAsset(release, name, filename, contentType);
+  if (release.edition === OWN_FILES && release.assets && "resources" in release.assets) {
+    throw new Error("A public release must not carry game files");
+  }
+  for (const [name, [filename, contentType]] of Object.entries(filenames)) {
+    if (name === "resources" && release.edition === OWN_FILES) continue;
+    checkAsset(release, name, filename, contentType);
+  }
   for (const [name, [filename, contentType]] of Object.entries(optionalFilenames)) {
     if (release.assets && name in release.assets) checkAsset(release, name, filename, contentType);
   }

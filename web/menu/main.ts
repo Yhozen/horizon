@@ -12,6 +12,7 @@ import { modifyFields } from "foldkit/struct";
 import { EDITIONS, EditionId, NAME, WorldId, type Edition, type World } from "./edition.ts";
 import { boot, STEPS, type Progress } from "./game.ts";
 import { padEvents, type PadEvent } from "./pad.ts";
+import { forget, MINECRAFT, savedSummary, type PickEvent } from "./own-files.ts";
 
 // MODEL
 
@@ -27,6 +28,13 @@ const Choice = Schema.Literals(["diagnostics", "recording"]);
 const Pad = Schema.Struct({ name: Schema.String, confirm: Schema.String, back: Schema.String });
 const CreditLine = Schema.Struct({ text: Schema.String, href: Schema.String });
 type CreditLine = typeof CreditLine.Type;
+
+/** The public site's own game files (menu/own-files.ts): none yet, being read, ready, or refused. */
+const FilesState = Schema.Literals(["None", "Reading", "Ready", "Rejected"]);
+const Files = Schema.Struct({ state: FilesState, done: Schema.Number, total: Schema.Number,
+  bytes: Schema.Number, error: Schema.String });
+type Files = typeof Files.Type;
+const NO_FILES: Files = { state: "None", done: 0, total: 0, bytes: 0, error: "" };
 
 export const Model = Schema.Struct({
   edition: EditionId,
@@ -45,6 +53,7 @@ export const Model = Schema.Struct({
   telemetry: Schema.Struct({ available: Schema.Boolean, diagnostics: Schema.Boolean, recording: Schema.Boolean }),
   credits: Schema.Literals(["Idle", "Loading", "Loaded", "Failed"]),
   creditLines: Schema.Array(CreditLine),
+  files: Files,
 });
 export type Model = typeof Model.Type;
 
@@ -68,6 +77,8 @@ export const Message = defineMessageUnion({
   ToggledChoice: { choice: Choice, on: Schema.Boolean },
   SucceededFetchCredits: { lines: Schema.Array(CreditLine) },
   FailedFetchCredits: {},
+  GotFiles: { files: Files },
+  ClickedForgetFiles: {},
   CompletedSideEffect: {},
 });
 export type Message = typeof Message.Type;
@@ -115,8 +126,29 @@ const edition = (model: Model): Edition => EDITIONS[model.edition];
 const worldOf = (model: Model): World => edition(model).worlds.find((w) => w.id === model.world)!;
 const isAvailable = (model: Model, world: WorldId) => world === "solo" || model.available.includes(world);
 const nameOk = (name: string) => NAME.test(name);
+/** Whether the game has its files: always, except on the public site before the player picks them. */
+const filesReady = (model: Model) => !edition(model).ownFiles || model.files.state === "Ready";
 
 // COMMANDS
+
+/** The files kept from an earlier visit (public site). */
+const CheckSavedFiles = Command.define("CheckSavedFiles", {
+  messages: [Message.GotFiles],
+  execute: Effect.promise(async () => {
+    const saved = await savedSummary();
+    return Message.GotFiles({ files: saved ? { ...NO_FILES, state: "Ready", bytes: saved.bytes } : NO_FILES });
+  }),
+});
+
+const ForgetFiles = Command.define("ForgetFiles", {
+  messages: [Message.CompletedSideEffect],
+  execute: Effect.promise(async () => { await forget(); return Message.CompletedSideEffect(); }),
+});
+
+export const pickMessage = (event: PickEvent): Message => Message.GotFiles({ files: event._tag === "Reading"
+  ? { ...NO_FILES, state: "Reading", done: event.done, total: event.total }
+  : event._tag === "Ready" ? { ...NO_FILES, state: "Ready", bytes: event.summary.bytes }
+  : { ...NO_FILES, state: "Rejected", error: event.error } });
 
 const FetchWorlds = Command.define("FetchWorlds", {
   messages: [Message.GotWorlds],
@@ -242,7 +274,7 @@ export const update = (model: Model, message: Message): Return =>
     SubmittedPlay: () => {
       if (Phase.guards.Loading(model.phase) || Phase.guards.Playing(model.phase)) return { model };
       if (Phase.guards.Failed(model.phase) && model.phase.reload) return { model, commands: [ReloadPage()] };
-      if (!nameOk(model.name) || !isAvailable(model, model.world)) return { model };
+      if (!nameOk(model.name) || !isAvailable(model, model.world) || !filesReady(model)) return { model };
       return startLoading(model);
     },
     ChangedPad: ({ pad }) => ({ model: modifyFields(model, { pad: () => pad }) }),
@@ -268,6 +300,10 @@ export const update = (model: Model, message: Message): Return =>
     }),
     SucceededFetchCredits: ({ lines }) => ({ model: modifyFields(model, { credits: () => "Loaded" as const, creditLines: () => lines }) }),
     FailedFetchCredits: () => ({ model: modifyFields(model, { credits: () => "Failed" as const }) }),
+    GotFiles: ({ files }) => Phase.guards.Loading(model.phase) || Phase.guards.Playing(model.phase)
+      ? { model } : { model: modifyFields(model, { files: () => files }) },
+    ClickedForgetFiles: () => Phase.guards.Loading(model.phase) || Phase.guards.Playing(model.phase)
+      ? { model } : { model: modifyFields(model, { files: () => NO_FILES }), commands: [ForgetFiles()] },
     CompletedSideEffect: () => ({ model }),
   });
 
@@ -289,11 +325,12 @@ export const init: Runtime.ApplicationInit<Model, Message, Flags> = (flags) => {
     telemetry: flags.telemetry,
     credits: "Idle",
     creditLines: [],
+    files: NO_FILES,
   };
   // Development: ?args= starts the game straight away with those arguments.
   if (flags.custom) return { model: modifyFields(model, { world: () => known ?? "solo",
     phase: () => Phase.Loading({ step: "Starting", index: 0 }) }) };
-  return { model, commands: [FetchWorlds()] };
+  return { model, commands: [FetchWorlds(), ...(EDITIONS[flags.edition].ownFiles ? [CheckSavedFiles()] : [])] };
 };
 
 // SUBSCRIPTIONS
@@ -324,6 +361,14 @@ export const subscriptions = Subscription.make<Model, Message>()((entry) => ({
         : Stream.empty,
     },
   ),
+  // The public site's folder picker (opened by menu/entry.ts's click listener) reports here.
+  files: entry({ own: Schema.Boolean }, {
+    modelToDependencies: (model) => ({ own: edition(model).ownFiles }),
+    dependenciesToStream: ({ own }) => own
+      ? Stream.fromEventListener<CustomEvent<PickEvent>>(window, "horizon-own-files").pipe(
+        Stream.map((event) => pickMessage(event.detail)))
+      : Stream.empty,
+  }),
   fullscreen: entry({}, {
     modelToDependencies: () => ({}),
     dependenciesToStream: () => Stream.fromEventListener(document, "fullscreenchange").pipe(
@@ -390,6 +435,7 @@ function menu(model: Model, h: HtmlBuilder<Message>): Html {
       h.p([h.Class("tagline rise"), h.Style({ "--n": "1" })], [ed.tagline]),
       h.form([h.Class("play rise"), h.Style({ "--n": "2" }), h.OnSubmit(Message.SubmittedPlay()), h.Novalidate(true)], [
         nameField(model, h),
+        ...(ed.ownFiles ? [filesField(model, h)] : []),
         worldCards(model, h),
         ...(world.caveat ? [h.p([h.Class("caveat")], [world.caveat])] : []),
         ...(!loading ? [h.p([h.Class("touch-controls")], [
@@ -415,6 +461,29 @@ function nameField(model: Model, h: HtmlBuilder<Message>): Html {
     h.p([h.Id("name-hint"), h.Class(`hint${bad ? " bad" : ""}`)],
       [model.name === "" ? "This is how other players see you."
         : bad ? "Use 3–16 letters, numbers or _." : "Looks good."]),
+  ]);
+}
+
+const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`;
+
+/** The public site: the player's own game files, picked from their computer. */
+function filesField(model: Model, h: HtmlBuilder<Message>): Html {
+  const files = model.files, busy = Phase.guards.Loading(model.phase) || files.state === "Reading";
+  const status = files.state === "Reading" ? `Reading your files… ${files.total ? Math.round(100 * files.done / files.total) : 0}%`
+    : files.state === "Ready" ? `Your Minecraft ${MINECRAFT} files are ready (${megabytes(files.bytes)}, kept in this browser).`
+    : files.state === "Rejected" ? files.error
+    : `Horizon runs on your own copy of Minecraft: Java Edition ${MINECRAFT}. Choose the folder the Horizon launcher prepared from it.`;
+  return h.div([h.Class("who files")], [
+    h.p([h.Id("files-hint"), h.Class(`hint${files.state === "Rejected" ? " bad" : ""}`), h.Role("status")], [status]),
+    h.div([h.Class("files-actions")], [
+      h.button([h.Id("pick-files"), h.Class(`btn ${files.state === "Ready" ? "glass" : "primary"}`), h.Type("button"),
+        h.Disabled(busy), h.AriaDescribedBy("files-hint")],
+        [icon(h, "info"), files.state === "Ready" ? "Choose other files" : "Choose game files"]),
+      ...(files.state === "Ready" ? [h.button([h.Class("btn glass"), h.Type("button"), h.Disabled(busy),
+        h.OnClick(Message.ClickedForgetFiles())], ["Forget my files"])] : []),
+      h.button([h.Class("btn glass"), h.Type("button"), h.AriaControls("how-to-play"),
+        h.OnClick(Message.ToggledSheet())], ["Where are they?"]),
+    ]),
   ]);
 }
 
@@ -450,12 +519,13 @@ function actions(model: Model, h: HtmlBuilder<Message>): Html {
   if (Phase.guards.Failed(model.phase) && model.phase.reload) {
     return h.div([h.Class("go")], [h.button([h.Class("btn primary big"), h.Type("submit")], ["Reload page"])]);
   }
-  const ready = nameOk(model.name) && isAvailable(model, model.world);
+  const ready = nameOk(model.name) && isAvailable(model, model.world) && filesReady(model);
   return h.div([h.Class("go")], [
     h.button([h.Id("play"), h.Class("btn primary big"), h.Type("submit"), h.Disabled(!ready)],
       [icon(h, "play"), world.id === "solo" ? "Play single player" : `Join ${world.title}`]),
     h.span([h.Class("note")], [Phase.guards.Failed(model.phase) ? "Press again to retry."
       : model.pad && ready ? `Or press ${model.pad.confirm} on your controller.`
+      : !filesReady(model) ? "Choose your game files first."
       : "The game downloads when you press Play, then stays cached."]),
   ]);
 }
@@ -471,6 +541,7 @@ function sheet(model: Model, h: HtmlBuilder<Message>, loading: boolean): Html {
     h.button([h.Class("btn close"), h.Type("button"), h.AriaLabel("Close"), h.OnClick(Message.ClosedSheet())], ["✕"]),
     h.h2([], ["How to play"]),
     h.p([h.Class("muted")], ["Everything you need before you load in."]),
+    ...(ed.ownFiles ? [filesHelp(h)] : []),
     h.section([], [
       h.h3([], [icon(h, "monitor"), "Full screen"]),
       h.p([], [...(isMac ? [kbd(h, "⌃"), " ", kbd(h, "⌘"), " ", kbd(h, "F")] : [kbd(h, "F11")]),
@@ -521,3 +592,28 @@ const choice = (h: HtmlBuilder<Message>, name: "diagnostics" | "recording", labe
       h.OnChange(() => Message.ToggledChoice({ choice: name, on: !on }))]),
     label,
   ]);
+
+/** Where a player's own game files come from, and where they are on each system. */
+function filesHelp(h: HtmlBuilder<Message>): Html {
+  const path = (text: string) => h.code([], [text]);
+  const prepared = `versions/<version>/.local/horizon-client/${MINECRAFT}`;
+  return h.section([h.Id("your-files")], [
+    h.h3([], [icon(h, "info"), "Your game files"]),
+    h.p([], [`This site doesn't include any Minecraft files. Horizon runs on your own copy of Minecraft: Java Edition ${MINECRAFT}, prepared once on your computer:`]),
+    h.ol([], [
+      h.li([], [`Own Minecraft: Java Edition, and play ${MINECRAFT} once from the official launcher (Prism, MultiMC and other launchers work too).`]),
+      h.li([], ["Install the Horizon launcher from ", h.a([h.Href("https://playhorizon.dev"), h.Target("_blank"), h.Rel("noopener")], ["playhorizon.dev"]),
+        " and let it prepare your files. It needs a Java 25 JDK for this one step, and tells you if it can't find one."]),
+      h.li([], ["Here, press Choose game files and pick the prepared ", h.strong([], [MINECRAFT]), " folder:"]),
+    ]),
+    h.dl([h.Class("paths")], [
+      h.dt([], ["Windows"]), h.dd([], [path(`%APPDATA%\\horizon-launcher\\${prepared.replaceAll("/", "\\")}`)]),
+      h.dt([], ["macOS"]), h.dd([], [path(`~/Library/Application Support/horizon-launcher/${prepared}`),
+        " (in the picker, ", kbd(h, "⌘⇧G"), " types a path and ", kbd(h, "⌘⇧."), " shows hidden folders such as .local)"]),
+      h.dt([], ["Linux"]), h.dd([], [path(`~/.local/share/horizon-launcher/${prepared}`)]),
+    ]),
+    h.p([], ["Picking the version folder works too: the page finds the prepared folder inside it. From a source checkout, ",
+      path("cargo run -p horizon-prepare"), ` writes it to ${".local/horizon-client/" + MINECRAFT}.`]),
+    h.p([h.Class("muted")], ["Your files are read in this tab and kept in this browser for your next visit. They are never uploaded. Forget my files removes them."]),
+  ]);
+}
