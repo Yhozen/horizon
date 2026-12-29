@@ -366,55 +366,6 @@ fn serve(stream: Stream, sender: &mpsc::Sender<Request>) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tcp_endpoint_round_trip() {
-        let path =
-            std::env::temp_dir().join(format!("horizon-ctl-test-{}.json", std::process::id()));
-        let server = Server::start(&path).unwrap();
-        let text = horizon_core::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"tcp\""));
-        let mut client = connect(&path).unwrap();
-        writeln!(client, "status").unwrap();
-        let request = loop {
-            if let Some(r) = server.try_recv() {
-                break r;
-            }
-            thread::sleep(std::time::Duration::from_millis(5));
-        };
-        assert_eq!(request.line, "status");
-        request.reply.send(r#"{"ok":true}"#.into()).unwrap();
-        let mut reply = String::new();
-        BufReader::new(client).read_line(&mut reply).unwrap();
-        assert_eq!(reply.trim(), r#"{"ok":true}"#);
-        drop(server);
-        assert!(!path.exists_vfs());
-    }
-
-    #[test]
-    fn tcp_refuses_a_wrong_token() {
-        let path =
-            std::env::temp_dir().join(format!("horizon-ctl-bad-{}.json", std::process::id()));
-        let _server = Server::start(&path).unwrap();
-        let (port, _) = read_endpoint(&path).unwrap();
-        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-        writeln!(stream, "auth nope").unwrap();
-        let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).unwrap();
-        assert!(reply.contains("error"));
-    }
-
-    #[test]
-    fn tokens_differ() {
-        assert_ne!(random_token(), random_token());
-        assert_eq!(random_token().len(), 32);
-        assert!(same_token("abc", "abc") && !same_token("abc", "abd") && !same_token("a", "ab"));
-    }
-}
-
 /// Frame durations since the last reset, summarized like the Java recorder,
 /// with the CPU part of each frame and GPU times from timestamp queries.
 #[derive(Default)]
@@ -553,5 +504,54 @@ impl FrameStats {
             "phases_avg_ms": self.phase_average(0.0),
             "slow_phases_avg_ms": slow_phases,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tcp_endpoint_round_trip() {
+        let path =
+            std::env::temp_dir().join(format!("horizon-ctl-test-{}.json", std::process::id()));
+        let server = Server::start(&path).unwrap();
+        let text = horizon_core::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"tcp\""));
+        let mut client = connect(&path).unwrap();
+        writeln!(client, "status").unwrap();
+        let request = loop {
+            if let Some(r) = server.try_recv() {
+                break r;
+            }
+            thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(request.line, "status");
+        request.reply.send(r#"{"ok":true}"#.into()).unwrap();
+        let mut reply = String::new();
+        BufReader::new(client).read_line(&mut reply).unwrap();
+        assert_eq!(reply.trim(), r#"{"ok":true}"#);
+        drop(server);
+        assert!(!path.exists_vfs());
+    }
+
+    #[test]
+    fn tcp_refuses_a_wrong_token() {
+        let path =
+            std::env::temp_dir().join(format!("horizon-ctl-bad-{}.json", std::process::id()));
+        let _server = Server::start(&path).unwrap();
+        let (port, _) = read_endpoint(&path).unwrap();
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        writeln!(stream, "auth nope").unwrap();
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).unwrap();
+        assert!(reply.contains("error"));
+    }
+
+    #[test]
+    fn tokens_differ() {
+        assert_ne!(random_token(), random_token());
+        assert_eq!(random_token().len(), 32);
+        assert!(same_token("abc", "abc") && !same_token("abc", "abd") && !same_token("a", "ab"));
     }
 }
