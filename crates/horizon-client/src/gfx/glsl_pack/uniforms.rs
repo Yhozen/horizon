@@ -227,8 +227,8 @@ impl PackUniformInputs<'_> {
             entity_color: [0.0; 4],
             eye_brightness: s.eye_brightness,
             eye_brightness_smooth: eye_smooth,
-            fog_start: self.fog[0].min(self.fog[2]),
-            fog_end: self.fog[1].min(self.fog[3]),
+            fog_start: pack_fog(self.fog)[0],
+            fog_end: pack_fog(self.fog)[1],
             near: 0.05,
             far: frame.distance,
             rain_strength: s.rain_strength.clamp(0.0, 1.0),
@@ -308,9 +308,24 @@ pub(super) fn shadow_clip(frame: &crate::gfx::Frame, plan: &PackPlan) -> Mat4 {
     gl_clip().inverse() * glam4(shadow.projection) * glam4(shadow.model_view)
 }
 
+/// A pack's `fogStart` and `fogEnd` (and `gl_Fog`'s start and end) from the
+/// frame's environmental and render-distance fog: the environmental pair alone,
+/// as Iris passes it. Packs add their own render-distance fog from `far`.
+fn pack_fog(fog: [f32; 4]) -> [f32; 2] {
+    [fog[0], fog[1]]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_gets_the_environmental_fog_without_the_render_distance_fog() {
+        // A clear overworld day at 4 chunks: the two fogs differ widely.
+        assert_eq!(pack_fog([0.0, 1024.0, 57.6, 64.0]), [0.0, 1024.0]);
+        // Under water at 12 chunks: the environmental fog ends first.
+        assert_eq!(pack_fog([-8.0, 96.0, 172.8, 192.0]), [-8.0, 96.0]);
+    }
 
     #[test]
     fn the_view_bob_is_in_the_model_view_and_the_projection_stays_plain() {
