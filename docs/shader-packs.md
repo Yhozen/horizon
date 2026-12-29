@@ -219,6 +219,16 @@ compile are logged and their slots skipped.
 SEUS Renewed is heavy: global illumination, ray-traced reflections, volumetric clouds, a 2048² shadow map
 and temporal anti-aliasing. Compiling it takes about 1.5 s natively.
 
+Browser shadow passes draw terrain sections directly. Chrome on a Galaxy S23+ (Adreno 740) lost the
+WebGPU device when these draws were indirect, even in batches of 32. Camera passes and native builds
+still use indirect draws where supported.
+
+A large `shadowDistance` can put hundreds of sections in the light's view. `shadow_sections` uses
+`draw_section_runs` to bind buffers once per consecutive run of matching pages. If weaker devices
+drop frames, compare the draw and buffer binding counts for both opaque and translucent terrain
+with the same world, render distance and pack profile. Retest on Adreno before changing the draw
+method. The affected driver versions are unknown.
+
 ## Tests
 
 - `cargo test -p horizon-glsl-pack`: the preprocessor, options, plan, rewriter passes, hosts, schedule and

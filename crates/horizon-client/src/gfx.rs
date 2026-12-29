@@ -3122,6 +3122,23 @@ impl Renderer {
         first: u32,
         count: u32,
     ) {
+        self.draw_section_runs(
+            pass,
+            self.multi_draw.then_some((indirect, base)),
+            first,
+            count,
+        );
+    }
+
+    /// Bind geometry once per run of matching pages. Without an indirect
+    /// buffer, issue the same indexed draws directly in their original order.
+    fn draw_section_runs(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        indirect: Option<(&wgpu::Buffer, u32)>,
+        first: u32,
+        count: u32,
+    ) {
         let (draws, pages) = (&self.draws[..], &self.draw_pages[..]);
         let (mut i, end) = (first as usize, (first + count) as usize);
         while i < end {
@@ -3137,7 +3154,7 @@ impl Renderer {
             }
             let indices = index_page.map_or(&self.indices, |p| self.sorted_indices.buffer(p));
             pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-            if self.multi_draw {
+            if let Some((indirect, base)) = indirect {
                 let offset = (i - base as usize) as u64 * 20;
                 pass.multi_draw_indexed_indirect(indirect, offset, run as u32);
             } else {
