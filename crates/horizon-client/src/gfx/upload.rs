@@ -137,13 +137,13 @@ pub async fn probe_shared_staging(device: &wgpu::Device, queue: &wgpu::Queue) {
 /// through `map_async` and `on_submitted_work_done`, which fail in Chrome
 /// once the frame loop runs inside the page's event loop; here every frame
 /// gets buffers mapped at creation instead, unmapped before the submit and
-/// kept alive for a few frames so the GPU is done with them when they drop.
+/// destroyed at the next one. A dropped buffer would keep its memory until the
+/// page's garbage is collected, hundreds of megabytes later while terrain loads.
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::cell::Cell;
     use std::num::NonZeroU64;
 
-    const FRAMES: usize = 4;
     thread_local! {
         pub(super) static SHARED: Cell<bool> = const { Cell::new(true) };
     }
@@ -154,7 +154,8 @@ mod web {
         shared: bool,
         open: Option<(wgpu::Buffer, u64)>,
         frame: Vec<wgpu::Buffer>,
-        old: std::collections::VecDeque<Vec<wgpu::Buffer>>,
+        /// The last submission's buffers.
+        submitted: Vec<wgpu::Buffer>,
         /// Bytes this frame's writes took so far, and the last frame's.
         used: u64,
         last: u64,
@@ -189,7 +190,7 @@ mod web {
                 shared,
                 open: None,
                 frame: Vec::new(),
-                old: Default::default(),
+                submitted: Vec::new(),
                 used: 0,
                 last: 0,
             }
@@ -274,11 +275,12 @@ mod web {
                     buffer.unmap();
                 }
             }
-            self.old.push_back(std::mem::take(&mut self.frame));
-            self.last = std::mem::take(&mut self.used);
-            while self.old.len() > FRAMES {
-                self.old.pop_front();
+            // Submitted before this frame's commands were recorded: WebGPU
+            // finishes that work before it frees them.
+            for buffer in std::mem::replace(&mut self.submitted, std::mem::take(&mut self.frame)) {
+                buffer.destroy();
             }
+            self.last = std::mem::take(&mut self.used);
         }
     }
 }
