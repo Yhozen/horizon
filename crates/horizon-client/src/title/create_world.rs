@@ -125,7 +125,7 @@ fn tabs(w: f32) -> (f32, f32) {
 pub(super) fn tab_at(w: f32, (x, y): (f32, f32)) -> Option<usize> {
     let (x0, width) = tabs(w);
     ((0.0..TAB_BAR).contains(&y) && x >= x0)
-        .then(|| ((x - x0) / width) as usize)
+        .then_some(((x - x0) / width) as usize)
         .filter(|i| *i < TABS.len())
 }
 /// GridLayoutTab.doLayout: the open tab's grid, aligned at (0.5, 1/6) in the
