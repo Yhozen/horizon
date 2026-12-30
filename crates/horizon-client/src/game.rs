@@ -13649,6 +13649,10 @@ pub fn run() -> Result<()> {
     let Some((options, shader_pack)) = Options::read(std::env::args().skip(1))? else {
         return Ok(());
     };
+    #[cfg(feature = "packed-data")]
+    if let Some(files) = horizon_core::fs::mount_packed(&options.resources)? {
+        log::info!("Horizon: {files} packed resources");
+    }
     shader_pack.apply();
     run_with_options(options)
 }
