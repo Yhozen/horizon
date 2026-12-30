@@ -26,7 +26,8 @@ struct Pack {
     /// The folder's path, as `key` writes it, with a `/` after it.
     root: String,
     nodes: BTreeMap<String, Node>,
-    modified: SystemTime,
+    /// The packed file's own, for what is asked of a packed one beyond its kind and length.
+    file: sys::Metadata,
 }
 
 static PACK: OnceLock<Pack> = OnceLock::new();
@@ -77,9 +78,7 @@ pub fn mount_packed(root: &Path) -> io::Result<Option<usize>> {
         return Ok(None);
     }
     let root = std::path::absolute(root)?;
-    let modified = sys::metadata(&file)?
-        .modified()
-        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let own = sys::metadata(&file)?;
     let bytes: &'static [u8] = Vec::leak(sys::read(&file)?);
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "truncated packed data");
     let mut at = 0usize;
@@ -111,7 +110,7 @@ pub fn mount_packed(root: &Path) -> io::Result<Option<usize>> {
     let pack = Pack {
         root,
         nodes,
-        modified,
+        file: own,
     };
     let _ = PACK.set(pack);
     Ok(Some(files))
@@ -215,6 +214,16 @@ pub enum Metadata {
     Packed { dir: bool, len: u64 },
 }
 impl Metadata {
+    /// The system's: a packed file's is that of the file it is packed in.
+    fn system(&self) -> &sys::Metadata {
+        match self {
+            Self::System(m) => m,
+            Self::Packed { .. } => &PACK.get().expect("a packed file is of a mounted pack").file,
+        }
+    }
+    pub fn permissions(&self) -> Permissions {
+        self.system().permissions()
+    }
     fn of(node: Node) -> Self {
         match node {
             Node::File(d) => Self::Packed {
@@ -253,7 +262,7 @@ impl Metadata {
     pub fn modified(&self) -> io::Result<SystemTime> {
         match self {
             Self::System(m) => m.modified(),
-            Self::Packed { .. } => Ok(PACK.get().map_or(SystemTime::UNIX_EPOCH, |p| p.modified)),
+            Self::Packed { .. } => self.system().modified(),
         }
     }
     pub fn created(&self) -> io::Result<SystemTime> {
@@ -269,6 +278,24 @@ impl Metadata {
         }
     }
 }
+
+#[cfg(unix)]
+macro_rules! system_metadata {
+    ($($name:ident: $of:ty),*) => {
+        impl std::os::unix::fs::MetadataExt for Metadata {
+            $(fn $name(&self) -> $of {
+                std::os::unix::fs::MetadataExt::$name(self.system())
+            })*
+            fn size(&self) -> u64 {
+                self.len()
+            }
+        }
+    };
+}
+#[cfg(unix)]
+system_metadata!(dev: u64, ino: u64, mode: u32, nlink: u64, uid: u32, gid: u32, rdev: u64,
+    atime: i64, atime_nsec: i64, mtime: i64, mtime_nsec: i64, ctime: i64, ctime_nsec: i64,
+    blksize: u64, blocks: u64);
 
 pub fn metadata<P: AsRef<Path>>(path: P) -> io::Result<Metadata> {
     match find(path.as_ref()) {
@@ -538,6 +565,18 @@ impl OpenOptions {
     }
 }
 
+#[cfg(unix)]
+impl std::os::unix::fs::OpenOptionsExt for OpenOptions {
+    fn mode(&mut self, mode: u32) -> &mut Self {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut self.system, mode);
+        self
+    }
+    fn custom_flags(&mut self, flags: i32) -> &mut Self {
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut self.system, flags);
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -574,6 +613,13 @@ mod tests {
         assert_eq!(names(&root.join("b")), ["c.txt", "d"]);
         assert_eq!(read_to_string(root.join("b/./d/../c.txt")).unwrap(), "two");
         assert!(metadata(root.join("b/d")).unwrap().is_dir());
+        assert_eq!(metadata(root.join("b/c.txt")).unwrap().len(), 3);
+        assert!(metadata(root.join("b/c.txt")).unwrap().modified().is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(metadata(root.join("b/c.txt")).unwrap().size(), 3);
+        }
         let missing = read(root.join("b/x")).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         let mut tail = String::new();
