@@ -9,14 +9,20 @@ use std::collections::BTreeMap;
 pub const GRAIN: u64 = 256;
 /// The largest page, in bytes.
 pub const PAGE_BYTES: u64 = 256 << 20;
+/// The largest page in the browser. A page that grows is copied, so both
+/// sizes are in memory at once: phones close a tab for a few hundred
+/// megabytes more, and a small page keeps that step small.
+const WEB_PAGE_BYTES: u64 = 64 << 20;
 
 /// 256 MiB pages, or less where the device's buffers are smaller. In the
-/// browser, also no larger than a storage binding (WebGPU guarantees
-/// 128 MiB), so flat draws (gfx/flat.rs) can read a page whole.
+/// browser `WEB_PAGE_BYTES`, and no larger than a storage binding (WebGPU
+/// guarantees 128 MiB), so flat draws (gfx/flat.rs) can read a page whole.
 pub fn page_bytes(limits: &wgpu::Limits) -> u64 {
     let bytes = limits.max_buffer_size.min(PAGE_BYTES);
     if cfg!(target_arch = "wasm32") {
-        bytes.min(limits.max_storage_buffer_binding_size)
+        bytes
+            .min(WEB_PAGE_BYTES)
+            .min(limits.max_storage_buffer_binding_size)
     } else {
         bytes
     }
@@ -69,6 +75,9 @@ struct Page {
 /// buffer sizes): a section's vertices sit in one page.
 pub struct Arena {
     pages: Vec<Option<Page>>,
+    /// Buffers no page uses any more, which recorded commands may still read
+    /// or write: `free_retired` frees them.
+    retired: Vec<wgpu::Buffer>,
     stride: u64,
     /// The parallel stream's bytes per vertex, when it is on.
     extra_stride: Option<u64>,
@@ -108,6 +117,7 @@ impl Arena {
         let capacity = capacity.next_multiple_of(GRAIN).min(page_limit);
         Self {
             pages: Vec::new(),
+            retired: Vec::new(),
             stride,
             extra_stride: None,
             page_bytes: bytes,
@@ -299,8 +309,10 @@ impl Arena {
             encoder.copy_buffer_to_buffer(from, 0, to, 0, old.capacity * stride);
         }
         let previous = old.capacity;
-        old.buffer = buffer;
-        old.extra = extra;
+        self.retired
+            .push(std::mem::replace(&mut old.buffer, buffer));
+        self.retired
+            .extend(std::mem::replace(&mut old.extra, extra));
         old.capacity = capacity;
         old.free.give(previous, capacity - previous);
         true
@@ -308,11 +320,11 @@ impl Arena {
     /// Reclaim after an upload batch, so replacing a section can reuse its range.
     pub fn trim(&mut self) {
         for page in &mut self.pages {
-            if let Some(p) = page
-                && p.free.0.len() == 1
-                && p.free.0.get(&0) == Some(&p.capacity)
+            if let Some(p) =
+                page.take_if(|p| p.free.0.len() == 1 && p.free.0.get(&0) == Some(&p.capacity))
             {
-                *page = None;
+                self.retired.push(p.buffer);
+                self.retired.extend(p.extra);
             }
         }
         // Keep live page indices stable; later allocations reuse interior holes.
@@ -321,7 +333,19 @@ impl Arena {
         }
     }
     pub fn clear(&mut self) {
-        self.pages.clear();
+        for page in self.pages.drain(..).flatten() {
+            self.retired.push(page.buffer);
+            self.retired.extend(page.extra);
+        }
+    }
+    /// Frees the buffers that growing, `trim` and `clear` left behind. Call it
+    /// once every encoder that recorded commands for the arena is submitted:
+    /// the GPU finishes those first. Dropping a buffer is not enough in the
+    /// browser, where its memory stays until the page's garbage is collected.
+    pub fn free_retired(&mut self) {
+        for buffer in self.retired.drain(..) {
+            buffer.destroy();
+        }
     }
 }
 
@@ -409,6 +433,30 @@ mod tests {
         queue.submit([encoder.finish()]);
         assert_eq!(read(&device, &queue, arena.buffer(page), start * 4), 7);
         assert_eq!(read(&device, &queue, arena.buffer(page), next * 4), 9);
+    }
+
+    #[test]
+    fn retired_buffers_are_freed_once_their_copies_are_submitted() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter: skipped");
+            return;
+        };
+        let mut arena = Arena::new(&device, 4, GRAIN);
+        arena.set_extra_stride(Some(4));
+        let (page, start) = alloc(&mut arena, &device, &queue, GRAIN).unwrap();
+        queue.write_buffer(arena.buffer(page), start * 4, &7u32.to_le_bytes());
+        // Growing copies out of the old buffers, so they outlive the encoder.
+        let mut encoder = device.create_command_encoder(&Default::default());
+        arena.alloc(&device, &mut encoder, GRAIN).unwrap();
+        assert_eq!(arena.retired.len(), 2);
+        queue.submit([encoder.finish()]);
+        arena.free_retired();
+        assert!(arena.retired.is_empty());
+        assert_eq!(read(&device, &queue, arena.buffer(page), start * 4), 7);
+        arena.clear();
+        assert_eq!(arena.retired.len(), 2);
+        arena.free_retired();
+        assert!(alloc(&mut arena, &device, &queue, GRAIN).is_some());
     }
 
     #[test]

@@ -41,7 +41,7 @@ Chromium with WebGPU (SwiftShader is fine) with a screenshot of terrain. The agr
 3. On a GPU-less VM, the canvas swap chain needs `--use-angle=swiftshader --use-gl=angle`. Without
    them the device is destroyed after the first frame, which showed up as `StagingBelt` mapping failures.
 4. `StagingBelt` recalls its buffers through `map_async`/`on_submitted_work_done`. On wasm, `Uploads`
-   now uses buffers mapped at creation, unmapped before the submit and kept for 4 frames.
+   now uses buffers mapped at creation, unmapped before the submit and destroyed at the next one.
 5. Streaming scheduled work by `threads.len()`, which is 0 on wasm. Nothing was ever generated until it
    counted the frame as one worker.
 6. Headless Chrome on the VM cannot composite WebGPU canvases, so screenshots came out blank. The proof

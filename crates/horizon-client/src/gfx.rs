@@ -3051,10 +3051,8 @@ impl Renderer {
                 );
             }
         }
-        if self.section_copy_bytes >= SECTION_COPY_LIMIT
-            && let Some(copies) = self.take_section_copies()
-        {
-            self.queue.submit([copies]);
+        if self.section_copy_bytes >= SECTION_COPY_LIMIT {
+            self.submit_section_copies();
         }
         Some(SectionGpu {
             page,
@@ -3074,12 +3072,22 @@ impl Renderer {
             flat_id,
         })
     }
-    /// The section copies recorded since the last submission, closed.
-    fn take_section_copies(&mut self) -> Option<wgpu::CommandBuffer> {
-        let encoder = self.section_copies.take()?;
+    /// Submits the section copies recorded since the last submission.
+    fn submit_section_copies(&mut self) {
+        let Some(encoder) = self.section_copies.take() else {
+            return;
+        };
         self.section_copy_bytes = 0;
         self.section_uploads.finish(&encoder);
-        Some(encoder.finish())
+        self.queue.submit([encoder.finish()]);
+        self.free_retired_sections();
+    }
+    /// Frees the section buffers that were replaced. Only between a submit
+    /// and the next recorded copy: nothing unsubmitted uses them then.
+    fn free_retired_sections(&mut self) {
+        debug_assert!(self.section_copies.is_none());
+        self.arena.free_retired();
+        self.sorted_indices.free_retired();
     }
     /// Draws `count` section draws from `first` with the arena and section
     /// origins bound: one indirect multi-draw, or a loop without it.
@@ -3513,9 +3521,7 @@ impl Renderer {
             self.held_patches.extend(frame.hud.patches.iter().cloned());
         }
         // A frame that was not drawn still submits the section copies.
-        if let Some(copies) = self.take_section_copies() {
-            self.queue.submit([copies]);
-        }
+        self.submit_section_copies();
         rendered
     }
     fn draw_frame(&mut self, frame: &Frame) -> Result<bool> {
@@ -4844,6 +4850,7 @@ impl Renderer {
             self.first_frame = FirstFrame::Drawn;
         }
         let submission = crate::spans::time("submit", || self.queue.submit([commands]));
+        self.free_retired_sections();
         if let Some(cull) = &mut self.cull {
             cull.submitted();
         }
