@@ -81,6 +81,10 @@ fn color(c: [f32; 4]) -> wgpu::Color {
 }
 
 impl PackRenderer {
+    fn timed(&self, name: &str) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.times.as_ref()?.writes(name)
+    }
+
     /// A pass over a gbuffers program's draw buffers (on `sides`) and the
     /// pack's depth, loading both.
     fn gbuffer_pass<'e>(
@@ -103,6 +107,7 @@ impl PackRenderer {
             .collect();
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(&format!("{:?}", program.kind)),
+            timestamp_writes: self.timed(&format!("{:?}", program.kind)),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &t.depth.view,
@@ -182,6 +187,7 @@ impl PackRenderer {
             for side in &buffer.sides {
                 drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Shader pack clear"),
+                    timestamp_writes: self.timed(&format!("clear {}", c.buffer)),
                     color_attachments: &[attachment(&side.target, wgpu::LoadOp::Clear(value))],
                     ..Default::default()
                 }));
@@ -256,6 +262,9 @@ impl Renderer {
             bytemuck::cast_slice(&sky_vertices(frame.sky.sky_color)),
         );
         pack.frames = pack.frames.wrapping_add(1);
+        if let Some(times) = &pack.times {
+            times.begin_frame(&self.device);
+        }
         pack.images.clear(&self.device, encoder);
         if fresh {
             let initial = pack.schedule.initial_clears.clone();
@@ -306,6 +315,7 @@ impl Renderer {
                     };
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some(&format!("{:?}", p.kind)),
+                        timestamp_writes: pack.timed(&format!("{:?} to {:?}", p.kind, p.writes)),
                         color_attachments: &attachments,
                         ..Default::default()
                     });
@@ -421,6 +431,9 @@ impl Renderer {
                 .run(&self.device, encoder, &t.depth.view, &t.overlay_depth.view);
         }
         self.pack_overlays(&pack, encoder, frame, counts, final_view);
+        if let Some(times) = &mut pack.times {
+            times.end_frame(encoder);
+        }
         self.glsl_pack = Some(pack);
     }
 
@@ -486,6 +499,7 @@ impl Renderer {
             .collect();
         let sides = [Side::Main; 16];
         fn begin<'e>(
+            pack: &PackRenderer,
             encoder: &'e mut wgpu::CommandEncoder,
             shadow: &super::targets::ShadowTargets,
             colors: &[(usize, &wgpu::TextureView, wgpu::LoadOp<wgpu::Color>)],
@@ -506,6 +520,7 @@ impl Renderer {
                 .collect();
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow"),
+                timestamp_writes: pack.timed("shadow"),
                 color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &shadow.depth.view,
@@ -527,7 +542,7 @@ impl Renderer {
         };
         let group = pack.group(&self.device, terrain, &pack.uniforms.shadow, &sides);
         {
-            let mut pass = begin(encoder, shadow, &colors, true, terrain);
+            let mut pass = begin(pack, encoder, shadow, &colors, true, terrain);
             pass.set_pipeline(&terrain.pipeline);
             self.bind_geometry(&mut pass, Geometry::Terrain, false);
             pass.set_bind_group(1, &group, &[]);
@@ -538,7 +553,7 @@ impl Renderer {
             && counts.entity_quads > 0
         {
             let group = pack.group(&self.device, entities, &pack.uniforms.shadow, &sides);
-            let mut pass = begin(encoder, shadow, &colors, false, entities);
+            let mut pass = begin(pack, encoder, shadow, &colors, false, entities);
             pass.set_pipeline(&entities.pipeline);
             self.bind_geometry(&mut pass, Geometry::Entity, false);
             pass.set_bind_group(1, &group, &[]);
@@ -547,7 +562,7 @@ impl Renderer {
         // shadowtex1 keeps only the opaque casters.
         super::targets::copy_whole(encoder, &shadow.depth.texture, &shadow.depth_opaque.texture);
         if counts.shadow_translucent > 0 {
-            let mut pass = begin(encoder, shadow, &colors, false, terrain);
+            let mut pass = begin(pack, encoder, shadow, &colors, false, terrain);
             pass.set_pipeline(&terrain.pipeline);
             self.bind_geometry(&mut pass, Geometry::Terrain, false);
             pass.set_bind_group(1, &group, &[]);
@@ -578,6 +593,7 @@ impl Renderer {
         // Reversed Z: the far plane is 0.
         drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Shader pack depth clear"),
+            timestamp_writes: pack.timed("depth clear"),
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &t.depth.view,
                 depth_ops: Some(wgpu::Operations {
@@ -706,6 +722,7 @@ impl Renderer {
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Horizon overlays (shader pack)"),
+            timestamp_writes: pack.timed("overlays"),
             color_attachments: &[attachment(view, wgpu::LoadOp::Load)],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: pack.depth(),

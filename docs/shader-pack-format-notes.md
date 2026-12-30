@@ -186,7 +186,8 @@ pixel, as composite-style passes do; not measured under Iris). Their `texture.sh
   `shadowPlayer` (default false, though entity shadows are on).
 - Culling: with `shadowDistanceRenderMul` below 0 (the default), only chunks that can cast into the view are
   drawn. At 0 or above, chunks are limited to `shadowDistance × mul` blocks (0 draws nothing).
-  `shadow.culling=false` gives distance-only culling. `entityShadowDistanceMul` limits entities.
+  `shadow.culling=false` gives distance-only culling; `reversed` also keeps all within `voxelDistance` blocks.
+  Unset is not documented: Horizon culls, unless the shadow programs write images or buffers. `entityShadowDistanceMul` limits entities.
 - Vanilla's round entity shadows are off whenever a shadow map exists.
 
 ## 7. Built-in inputs per program
