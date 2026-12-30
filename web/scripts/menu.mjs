@@ -14,6 +14,7 @@ const FONTS = [["Geist-Regular.woff2", 400], ["Geist-Medium.woff2", 500]];
 /** Each site's pictures: the private one may show Minecraft's look, the open one never. */
 export const ART = {
   horizon: { village: "village.webp", night: "night.webp", sunset: "sunset.webp" },
+  public: { village: "village.webp", night: "night.webp", sunset: "sunset.webp" },
   open: { meadow: "open-meadow.webp" },
 };
 

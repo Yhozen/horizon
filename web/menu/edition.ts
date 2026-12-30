@@ -1,9 +1,11 @@
-// What differs between the two sites that share this menu: horizon.rccpr.tech (the
-// private preview, Minecraft's own art) and open.rccpr.tech (Horizon Open Creative,
-// docs/open-creative.md). Everything else in the menu is the same.
+// What differs between the three sites that share this menu: horizon-private.rccpr.tech
+// (the private preview behind Access, Minecraft's own art from a private bucket),
+// horizon.rccpr.tech (public: each player brings their own game files, menu/own-files.ts)
+// and open.rccpr.tech (Horizon Open Creative, docs/open-creative.md). Everything else in
+// the menu is the same.
 import { Schema } from "effect";
 
-export const EditionId = Schema.Literals(["horizon", "open"]);
+export const EditionId = Schema.Literals(["horizon", "public", "open"]);
 export type EditionId = typeof EditionId.Type;
 
 export const WorldId = Schema.Literals(["survival", "shared", "solo"]);
@@ -33,6 +35,9 @@ export interface Edition {
   /** The release's edition field, when the site only runs one edition. */
   readonly release?: string;
   readonly credits: boolean;
+  /** The player picks their own prepared game files (menu/own-files.ts) instead of the
+   * release carrying them. */
+  readonly ownFiles: boolean;
 }
 
 const survival = (art: string, caveat?: string): World => ({
@@ -42,7 +47,7 @@ const survival = (art: string, caveat?: string): World => ({
 });
 const shared = (art: string): World => ({
   id: "shared", title: "Horizon world", card: "Horizon and Open players",
-  about: "Horizon's own server, shared by horizon.rccpr.tech and open.rccpr.tech. It starts fresh when the server restarts.",
+  about: "Horizon's own server, shared by the Horizon sites and open.rccpr.tech. It starts fresh when the server restarts.",
   art,
 });
 
@@ -55,6 +60,18 @@ export const EDITIONS: Readonly<Record<EditionId, Edition>> = {
       about: "A new creative world on this device. Nothing is shared.", art: "sunset" }],
     solo: { world: "Web World", creative: true },
     credits: false,
+    ownFiles: false,
+  },
+  public: {
+    id: "public", name: "Horizon", title: "Horizon",
+    tagline: "Minecraft: Java Edition 26.3, rebuilt in Rust. Runs in your browser, on your own copy of the game.",
+    worlds: [survival("village"), shared("night"), {
+      id: "solo", title: "Single player", card: "Just you, in creative",
+      about: "A new creative world on this device. Nothing is shared.", art: "sunset" }],
+    solo: { world: "Web World", creative: true },
+    release: "horizon-own-files",
+    credits: false,
+    ownFiles: true,
   },
   open: {
     id: "open", name: "Horizon Open", title: "Horizon Open Creative",
@@ -68,6 +85,7 @@ export const EDITIONS: Readonly<Record<EditionId, Edition>> = {
     solo: { world: "Open World", creative: true },
     release: "open-creative",
     credits: true,
+    ownFiles: false,
   },
 };
 

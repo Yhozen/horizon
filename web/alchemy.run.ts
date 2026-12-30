@@ -9,6 +9,8 @@ import { minecraftServer } from "./scripts/multiplayer-config.mjs";
 
 interface Upload {
   releaseId: string;
+  /** The public site's release (.build/public): the same objects minus the resource archive. */
+  publicReleaseId: string;
   files: { key: string; path: string; sha256: string; md5: string; size: number; contentType: string }[];
 }
 
@@ -16,7 +18,7 @@ const PublishAssets = Alchemy.Action("PublishAssets", Effect.gen(function* () {
   const credentials = yield* Cloudflare.CloudflareEnvironment.current;
   return (input: Upload & { bucket: string }) => Effect.tryPromise(async () => {
     await uploadAssets(api(credentials), input.bucket, input.files);
-    return { releaseId: input.releaseId };
+    return { releaseId: input.releaseId, publicReleaseId: input.publicReleaseId };
   });
 }));
 
@@ -36,7 +38,8 @@ export default Alchemy.Stack("HorizonWeb", {
     `${javaServer.hostname}:${javaServer.port}`)).pipe(Effect.orDie);
   const game = yield* Cloudflare.Worker("Game", {
     name: "horizon-web-preview",
-    domain: "horizon.rccpr.tech",
+    // The private preview: Minecraft's files from the private bucket, behind Access.
+    domain: "horizon-private.rccpr.tech",
     main: "./src/worker.ts",
     compatibility: { date: "2026-10-24" },
     workersDev: { enabled: true, previewsEnabled: false },
@@ -67,6 +70,21 @@ export default Alchemy.Stack("HorizonWeb", {
     },
     observability: { enabled: true },
   });
+  // The public site: no sign-in, no game files (each player picks their own, in the page),
+  // the same worlds. src/public-worker.ts serves only its own release's objects.
+  const open = yield* Cloudflare.Worker("Public", {
+    name: "horizon-web-public",
+    domain: "horizon.rccpr.tech",
+    main: "./src/public-worker.ts",
+    compatibility: { date: "2026-10-24" },
+    workersDev: { enabled: false },
+    env: {
+      BUCKET: bucket, RELEASE_ID: published.publicReleaseId,
+      SHARED_WORLD: Cloudflare.WorkerEntrypoint(Cloudflare.Worker.lookup({ name: "horizon-open" }), "SharedWorld"),
+      MINECRAFT_SERVER: server,
+    },
+    observability: { enabled: true },
+  });
   if (javaServer.address) {
     yield* Cloudflare.DNS.Record("JavaHostname", {
       zoneId: javaServer.zoneId, type: "A", name: javaServer.hostname,
@@ -77,7 +95,7 @@ export default Alchemy.Stack("HorizonWeb", {
       content: { priority: 0, weight: 0, port: javaServer.port, target: javaServer.hostname }, ttl: 60,
     });
   }
-  return { url: game.url, bucketName: bucket.bucketName, releaseId: published.releaseId,
+  return { url: game.url, publicUrl: open.url, publicReleaseId: published.publicReleaseId, bucketName: bucket.bucketName, releaseId: published.releaseId,
     javaServer: server === `${javaServer.hostname}:${javaServer.port}` ? javaServer.hostname
       : server || "Not configured; browser-only Cloudflare container" };
 }));

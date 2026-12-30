@@ -5,6 +5,7 @@
 import { inflateArchive, loadAsset, retainRelease } from "../cache.js";
 import { validateRelease } from "../release.js";
 import type { Edition, WorldId } from "./edition.ts";
+import { ownArchive } from "./own-files.ts";
 import { installHooks, listFiles, mirrorAtBoot, packNameFromUrl, PACKS, persist, requestPersistence } from "./shaderpacks.ts";
 
 export type Progress =
@@ -44,7 +45,7 @@ export function gameArgs(edition: Edition, world: WorldId, name: string, address
     "--timeout-seconds", "1000000000", "--name", name];
   if (world !== "solo") return ["--server", address, ...run];
   return ["--world", edition.solo.world, ...(edition.solo.creative ? ["--creative"] : []),
-    ...(edition.id === "horizon" ? ["--test-terrain"] : []), ...run];
+    ...(edition.id !== "open" ? ["--test-terrain"] : []), ...run];
 }
 
 /** The page's ?shaderpack=, an OptiFine-format zip to fetch and load (`--shader-pack`). */
@@ -134,7 +135,7 @@ export async function* boot(edition: Edition, world: WorldId, name: string, cust
     const response = await fetch("./release.json", { cache: "no-store", redirect: "error" });
     if (!response.ok) throw new Error(`Could not load the game (${response.status})`);
     const release = validateRelease(await response.json());
-    if (edition.release && release.edition !== edition.release) throw new Error("This page runs Horizon Open Creative releases only");
+    if (edition.release && release.edition !== edition.release) throw new Error("This page can't run this release");
     page.horizonRelease = release.id;
     telemetry?.setRelease();
     telemetry?.capture("game_load_started", { phase: "wasm", world });
@@ -168,14 +169,16 @@ export async function* boot(edition: Edition, world: WorldId, name: string, cust
       game.shader_pack_notice?.(`Shader pack ${path.split("/").pop()} was stored empty by this browser and was removed: add it again.`);
     }
 
-    yield step(2, edition.id === "open" ? "Loading the artwork" : "Loading resources");
+    yield step(2, edition.id === "open" ? "Loading the artwork" : edition.ownFiles ? "Loading your game files" : "Loading resources");
     const report = (state: string) =>
       telemetry?.capture("resources_cache_resolved", { state, elapsed_ms: Math.round(performance.now()) });
-    const data: ArrayBuffer = await inflateArchive(
-      await loadAsset(release.assets.resources, { report: report as () => void }));
+    // The public site's release carries no game files: the player's own, picked in the menu.
+    const data: ArrayBuffer = edition.ownFiles ? await ownArchive() : await inflateArchive(
+      await loadAsset(release.assets.resources ?? (() => { throw new Error("This release has no resources"); })(),
+        { report: report as () => void }));
     // The horizon world plays on the open bundle, which open.rccpr.tech's players share,
     // wearing this site's art where it has the same files (docs/open-creative.md).
-    const overlaid = edition.id === "horizon" && world === "shared";
+    const overlaid = edition.id !== "open" && world === "shared";
     const shared: ArrayBuffer | undefined = overlaid ? await inflateArchive(await loadAsset(release.assets.sharedResources ?? (() => {
       throw new Error("This release can't join the Horizon world");
     })())) : undefined;

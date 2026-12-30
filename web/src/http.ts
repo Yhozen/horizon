@@ -8,6 +8,12 @@ export function worldList(worlds: readonly string[]) {
     "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
+/** The public site (src/public-worker.ts) serves only its own release's objects:
+ * everything else in the shared bucket is private. */
+export function publicAsset(pathname: string, allowed: readonly string[]) {
+  return !pathname.startsWith("/assets/") || allowed.includes(pathname);
+}
+
 export function failure(message: string, status: number) {
   return new Response(message, { status, headers: { "Cache-Control": "no-store" } });
 }
