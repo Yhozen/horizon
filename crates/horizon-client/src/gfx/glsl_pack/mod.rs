@@ -16,6 +16,7 @@ mod flip;
 mod frame;
 mod images;
 mod mips;
+mod pass_times;
 mod pipelines;
 mod probation;
 mod targets;
@@ -31,6 +32,7 @@ use horizon_glsl_pack::{
 pub(crate) use probation::Probation;
 pub(super) use uniforms::PackUniformInputs;
 
+use horizon_glsl_pack::plan::ShadowCulling;
 use horizon_glsl_pack::schedule::Side;
 use pipelines::{ComputeProgram, Program};
 use targets::{Need, ShadowTargets, Targets};
@@ -132,6 +134,10 @@ pub(crate) struct PackRenderer {
     /// Frames drawn, for `frameCounter`.
     pub(super) frames: u32,
     pub(super) history: uniforms::History,
+    /// `HORIZON_SHADER_PACK_SHADOW_CULLING=0`: draws every section in the light's box.
+    shadow_unculled: bool,
+    /// What each pass costs, when asked for.
+    times: Option<pass_times::PassTimes>,
 }
 
 /// The custom uniforms' buffer, their state between frames and a scratch
@@ -445,6 +451,9 @@ impl PackRenderer {
             setup_done: false,
             frames: 0,
             history: Default::default(),
+            times: pass_times::PassTimes::new(device, queue),
+            shadow_unculled: std::env::var_os("HORIZON_SHADER_PACK_SHADOW_CULLING")
+                .is_some_and(|v| v == "0"),
             plan,
         })
     }
@@ -457,6 +466,25 @@ impl PackRenderer {
             return None;
         }
         Some(uniforms::shadow_clip(frame, &self.plan))
+    }
+
+    /// When only the shadows that reach the view are drawn: the distance
+    /// around the camera within which every section is, all the same. None
+    /// for a pack that wants all of its shadow map drawn.
+    pub fn shadow_cull_distance(&self) -> Option<f32> {
+        // Debug switch, to compare pictures with and without.
+        if self.shadow_unculled {
+            return None;
+        }
+        let voxels = [ProgramKind::Shadow, ProgramKind::ShadowEntities]
+            .iter()
+            .filter_map(|kind| self.programs.get(kind))
+            .any(|p| !p.images.is_empty() || !p.storage.is_empty());
+        shadow_cull_distance(
+            self.plan.properties.shadow_culling,
+            voxels,
+            self.plan.shadow.voxel_distance,
+        )
     }
 
     /// Computes the custom uniforms for this frame from the camera's block
@@ -762,4 +790,30 @@ fn buffer_sizes(
         }
     }
     (sizes, skip, notes)
+}
+
+/// `shadow.culling`. Unset, a pack whose shadow programs write images or
+/// buffers (a voxel map of all that is around) is not culled.
+fn shadow_cull_distance(culling: ShadowCulling, writes: bool, voxels: f32) -> Option<f32> {
+    match culling {
+        ShadowCulling::On => Some(0.0),
+        ShadowCulling::Reversed => Some(voxels.max(0.0)),
+        ShadowCulling::Off => None,
+        ShadowCulling::Default => (!writes).then_some(0.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_says_which_sections_its_shadow_map_needs() {
+        use ShadowCulling::*;
+        assert_eq!(shadow_cull_distance(On, true, 32.0), Some(0.0));
+        assert_eq!(shadow_cull_distance(Reversed, true, 32.0), Some(32.0));
+        assert_eq!(shadow_cull_distance(Off, false, 0.0), None);
+        assert_eq!(shadow_cull_distance(Default, false, 0.0), Some(0.0));
+        assert_eq!(shadow_cull_distance(Default, true, 0.0), None);
+    }
 }

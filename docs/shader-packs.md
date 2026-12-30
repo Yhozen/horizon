@@ -200,6 +200,11 @@ textures instead of its image, after the frame's passes: enough to bisect a pack
 debugger. `HORIZON_SHADER_PACK_SHADOWS=0` (or `--shader-pack-skip shadow,shadow_entities`) runs the pack without its shadow program. Programs that do not
 compile are logged and their slots skipped.
 
+`HORIZON_SHADER_PACK_TIMES=1` logs what each pass costs the GPU, in milliseconds. It waits for the GPU to be
+idle before a frame it times, so the game is slower while it measures. `HORIZON_SHADER_PACK_SHADOW_CULLING=0`
+draws every section in the light's box into the shadow map, to compare pictures with and without the culling
+below.
+
 ## Limits
 
 - The overworld only; other dimensions and the title screen draw as usual.
@@ -218,6 +223,20 @@ compile are logged and their slots skipped.
 
 SEUS Renewed is heavy: global illumination, ray-traced reflections, volumetric clouds, a 2048² shadow map
 and temporal anti-aliasing. Compiling it takes about 1.5 s natively.
+
+The shadow map holds only the terrain whose shadow can reach the view (`gfx/shadow_cull.rs`), with 4 blocks to
+spare: what lies behind the camera's planes is left out unless it stands between the light and the view.
+Sections are drawn from the light outwards. `shadow.culling = false` draws all of it, `reversed` keeps
+everything within `voxelDistance` blocks, and a pack that says nothing is culled unless its shadow programs
+write images or buffers. On an M1 at 2880×1504 (noon / sunset, one view of a forest, on battery), frames a
+second:
+
+| Pack | Before | After |
+|---|---|---|
+| Complementary Unbound r5.10.1 | 19.7 / 9.7 | 22.6 / 14.2 |
+| MakeUp | 17.9 / 12.0 | 30.6 / 30.0 |
+| Miniature | 21.3 / 16.3 | 46.6 / 47.8 |
+| SEUS Renewed | 13.5 / 7.8 | 14.2 / 8.6 |
 
 Browser shadow passes draw terrain sections directly. Chrome on a Galaxy S23+ (Adreno 740) lost the
 WebGPU device when these draws were indirect, even in batches of 32. Camera passes and native builds

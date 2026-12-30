@@ -368,6 +368,8 @@ pub struct ShadowSpec {
     /// `shadowDistanceRenderMul`: < 0 culls by the view, else draws up to
     /// `distance × mul` blocks.
     pub distance_render_mul: f32,
+    /// `voxelDistance`: with `shadow.culling = reversed`, everything this near is drawn.
+    pub voxel_distance: f32,
     /// `sunPathRotation`, in degrees.
     pub sun_path_rotation: f32,
     /// `shadowHardwareFiltering[N]`: `shadowtexN` is read with a depth compare.
@@ -391,6 +393,7 @@ impl Default for ShadowSpec {
             distance: 160.0,
             interval: 2.0,
             distance_render_mul: -1.0,
+            voxel_distance: 0.0,
             sun_path_rotation: 0.0,
             hardware_filtering: [false; 2],
             tex_mipmap: [false; 2],
@@ -455,7 +458,7 @@ pub enum Clouds {
 /// `shadow.culling=` in shaders.properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ShadowCulling {
-    /// Not set: the shadow map is culled to its own frustum.
+    /// Not set: culled by the view, unless the shadow programs write images or buffers.
     #[default]
     Default,
     On,

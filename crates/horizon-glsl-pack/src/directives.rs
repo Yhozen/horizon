@@ -248,6 +248,7 @@ fn global(plan: &mut PackPlan, format_given: &mut [bool; 16], name: &str, value:
         "shadowDistance" => num(&mut shadow.distance),
         "shadowIntervalSize" => num(&mut shadow.interval),
         "shadowDistanceRenderMul" => num(&mut shadow.distance_render_mul),
+        "voxelDistance" => num(&mut shadow.voxel_distance),
         "sunPathRotation" => num(&mut shadow.sun_path_rotation),
         "shadowHardwareFiltering" => both(b, &mut shadow.hardware_filtering),
         "shadowHardwareFiltering0" => one(b, &mut shadow.hardware_filtering[0]),
@@ -541,6 +542,7 @@ mod tests {
     fn shadow_and_world_directives() {
         let pre = "const int shadowMapResolution = 2048;\nconst float shadowDistance=96.0;\n\
                    const float shadowIntervalSize = 4.0f;\nconst float shadowDistanceRenderMul = 1.0f;\n\
+                   const float voxelDistance = 32.0;\n\
                    const float sunPathRotation = -40.0f;\nconst bool shadowHardwareFiltering0 = true;\n\
                    const bool shadowtex1Mipmap = true;\nconst bool shadowtex1Nearest = false;\n\
                    const bool shadowcolor0Mipmap = true;\nconst bool shadow0MinMagNearest = true;\n\
@@ -555,9 +557,10 @@ mod tests {
                 s.distance,
                 s.interval,
                 s.distance_render_mul,
+                s.voxel_distance,
                 s.sun_path_rotation
             ),
-            (2048, 96.0, 4.0, 1.0, -40.0)
+            (2048, 96.0, 4.0, 1.0, 32.0, -40.0)
         );
         assert_eq!(s.hardware_filtering, [true, false]);
         assert_eq!(s.tex_mipmap, [false, true]);

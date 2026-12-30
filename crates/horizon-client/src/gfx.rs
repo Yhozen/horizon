@@ -75,6 +75,7 @@ mod occlusion;
 mod page_runs;
 pub mod panorama;
 mod resident;
+mod shadow_cull;
 mod stars;
 mod timing;
 pub mod translucency;
@@ -3751,6 +3752,13 @@ impl Renderer {
         if !frame.title
             && let Some(light) = self.glsl_pack.as_ref().and_then(|p| p.shadow_clip(frame))
         {
+            // Depth is reversed: it grows towards the light.
+            let to_light = light.row(2).truncate().normalize_or_zero();
+            let casters = self
+                .glsl_pack
+                .as_ref()
+                .and_then(|p| p.shadow_cull_distance())
+                .map(|near| shadow_cull::Casters::new(&view.planes, to_light, near));
             let light = Frustum {
                 planes: frustum(light),
             };
@@ -3758,10 +3766,19 @@ impl Renderer {
                 camera,
                 (frame.detail_distance / 16.0) as i32,
                 &light,
-                |_| true,
+                |key| {
+                    casters.as_ref().is_none_or(|c| {
+                        let min = resident::origin(key, camera).as_vec3();
+                        c.reaches(min, min + Vec3::splat(16.0))
+                    })
+                },
                 |_, _| false,
                 &mut shadow_visible,
             );
+            // From the light on: what lies behind fails the depth test unshaded.
+            let depth = |v: &resident::Visible| to_light.dot(Vec3::from(v.origin));
+            shadow_visible
+                .sort_unstable_by(|a, b| depth(b).total_cmp(&depth(a)).then(a.key.cmp(&b.key)));
         }
         let mut visible_lods = std::mem::take(&mut self.visible_lods);
         visible_lods.clear();
