@@ -98,6 +98,9 @@ commit has different content. Each row is present in this branch.
 | [`5fe1090401e63235ce743d1b3da45e2520964cb7`](https://github.com/horizon-rust/horizon/commit/5fe1090401e63235ce743d1b3da45e2520964cb7) | Reject negative item-component holder IDs and holder-set counts | 2026-11-17 |
 | [`0a9d9a871562561b1c8a5964326603f942c8c089`](https://github.com/horizon-rust/horizon/commit/0a9d9a871562561b1c8a5964326603f942c8c089) | Reject negative trim pattern holders in received recipes | 2026-11-17 |
 | [`1f28bbe8d6f69079abe092183c08c6a11aee57cf`](https://github.com/horizon-rust/horizon/commit/1f28bbe8d6f69079abe092183c08c6a11aee57cf) | Handle signed wire offsets without overflow (numeric subset only) | 2026-11-17 |
+| [`12578352dc8b3de1af24ae0fd9898f3b7a93dd0f`](https://github.com/horizon-rust/horizon/commit/12578352dc8b3de1af24ae0fd9898f3b7a93dd0f) | Open the device with ray queries only on request (adapted: also a setting) | 2026-12-30 |
+| [`81d944457c11268e697f3c9fc9d58abfeb3c795d`](https://github.com/horizon-rust/horizon/commit/81d944457c11268e697f3c9fc9d58abfeb3c795d) | Terrain acceleration structures near the camera (adapted: used for shadows) | 2026-12-30 |
+| [`720028d414677fe3663f1c769504824da382b6e6`](https://github.com/horizon-rust/horizon/commit/720028d414677fe3663f1c769504824da382b6e6) | Drop unloaded terrain from the ray tracing scene (adapted) | 2026-12-30 |
 
 ## Latest comparison
 

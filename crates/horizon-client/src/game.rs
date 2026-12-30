@@ -7027,7 +7027,9 @@ impl Game<'_> {
         self.fangs_geometry(camera, alpha, &mut out);
         let mut see_through = std::mem::take(&mut self.see_through_vertices);
         see_through.clear();
+        let first = out.len();
         self.name_tag_geometry(camera, alpha, &mut out, &mut see_through);
+        horizon_client::gfx::rays::casts_nothing(&mut out[first..]);
         self.see_through_vertices = see_through;
         // Entity shadows (EntityRenderer.extractShadow).
         if let Some(sprite) = self.gui.atlas.sprites.get("misc/shadow").copied() {
@@ -7254,6 +7256,7 @@ impl Game<'_> {
         self.thrown_potion_geometry(camera, alpha, &mut out);
         // Particles (ParticleEngine.extract): camera-facing quads.
         let world = &self.world;
+        let first = out.len();
         self.particles.render(
             camera,
             self.yaw,
@@ -7262,6 +7265,7 @@ impl Game<'_> {
             &|b| world.light(b[0], b[1], b[2]),
             &mut out,
         );
+        horizon_client::gfx::rays::casts_nothing(&mut out[first..]);
         // Breaking progress overlays (destroy_stage_0..9): ours and the other players'.
         for (pos, stage) in self.cracks(camera) {
             let o = (glam::DVec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]))
@@ -9344,8 +9348,16 @@ impl Game<'_> {
             gui,
             self.renderer.as_ref(),
             None,
-            self.settings.horizon.api,
+            &self.settings.horizon,
         )
+    }
+    /// `Frame::sunlight`.
+    fn sunlight(&self, partial: f32) -> f32 {
+        if self.dim != Dim::Overworld {
+            return 0.0;
+        }
+        let (before, now) = self.world.weather.rain_level;
+        1.0 - (before + (now - before) * partial)
     }
     fn apply_settings(&mut self) {
         if let Some(r) = &self.renderer {
@@ -10350,6 +10362,7 @@ impl Game<'_> {
             weather: &weather,
             weather_time: horizon_client::weather::Time::new(self.world.game_time, alpha as f32),
             nether_lighting: self.dim == Dim::Nether,
+            sunlight: self.sunlight(alpha as f32),
             camera,
             yaw,
             pitch,
@@ -12949,7 +12962,7 @@ fn build_renderer(
     gui: &UiResources,
     previous: Option<&Renderer>,
     prepared: Option<horizon_client::gfx::PreparedTextures>,
-    api: horizon_client::graphics::GraphicsApi,
+    settings: &horizon_client::graphics::Graphics,
 ) -> Result<Renderer> {
     let assets = &pack.render;
     let atlas = &gui.atlas;
@@ -12967,8 +12980,9 @@ fn build_renderer(
         &gui.panorama,
         prepared,
         previous,
-        api,
+        settings.api,
         glsl_pack::requested(),
+        horizon_client::gfx::rays::wanted(settings.ray_shadows),
     ))?;
     renderer.hud.fire_animations = atlas
         .fire_animations
@@ -12986,7 +13000,7 @@ fn loading_renderer(
     offscreen: bool,
     gui: Option<&UiResources>,
     previous: Option<&Renderer>,
-    api: horizon_client::graphics::GraphicsApi,
+    settings: &horizon_client::graphics::Graphics,
 ) -> Result<Renderer> {
     static FORCEFIELD: [u8; 4] = [0; 4];
     static EMPTY_HUD: [u8; 4] = [0, 0, 0, 255];
@@ -13014,8 +13028,9 @@ fn loading_renderer(
         panorama,
         None,
         previous,
-        api,
+        settings.api,
         glsl_pack::requested(),
+        horizon_client::gfx::rays::wanted(settings.ray_shadows),
     ))?;
     if let Some(atlas) = atlas {
         renderer.hud.fire_animations = atlas
@@ -13031,6 +13046,7 @@ fn loading_renderer(
 fn loading_frame(hud: &HudBatch) -> Frame<'_> {
     Frame {
         shader_pack: None,
+        sunlight: 0.0,
         weather: &[],
         weather_time: horizon_client::weather::Time::new(0, 0.0),
         camera: glam::DVec3::new(0.5, 100.0, 0.5),
@@ -13329,7 +13345,7 @@ impl Loading {
             offscreen,
             self.gui.as_ref(),
             None,
-            self.settings.horizon.api,
+            &self.settings.horizon,
         ) {
             Ok(r) => self.renderer = Some(r),
             Err(e) => {
@@ -13377,7 +13393,7 @@ impl Loading {
             offscreen,
             self.gui.as_ref(),
             self.renderer.as_ref(),
-            self.settings.horizon.api,
+            &self.settings.horizon,
         ) {
             Ok(r) => {
                 self.settings
@@ -13456,7 +13472,7 @@ impl Loading {
             &gui,
             self.renderer.as_ref(),
             loaded.renderer_cpu,
-            self.settings.horizon.api,
+            &self.settings.horizon,
         )?;
         log::info!(
             "Horizon: world renderer ready after {} ms",

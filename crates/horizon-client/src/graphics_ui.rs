@@ -40,6 +40,7 @@ pub enum H {
     Antialiasing,
     BatteryMode,
     GraphicsApi,
+    RayShadows,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +210,11 @@ pub fn rows(level: Level) -> Vec<Row> {
                 "Which chunk rebuilds wait for the frame: none, nearby or yours.",
             ),
             h(
+                H::RayShadows,
+                High,
+                "The sun and moon cast ray-traced shadows. Needs a GPU for it. Next start.",
+            ),
+            h(
                 H::AnimatedTextures,
                 Low,
                 "Animates water, lava, fire and other moving textures.",
@@ -373,6 +379,7 @@ impl H {
             H::ResolutionScale => labelled("Resolution Scale", format!("{}%", g.resolution_scale)),
             H::Antialiasing => labelled("Anti-aliasing", if g.fxaa { "FXAA" } else { "Off" }),
             H::BatteryMode => labelled("Battery Mode", on_off(g.battery)),
+            H::RayShadows => labelled("Ray-traced Shadows", on_off(g.ray_shadows)),
             H::GraphicsApi => labelled("Graphics API", g.api.label()),
             H::Overlay => labelled(
                 "Performance Overlay",
@@ -427,6 +434,7 @@ impl H {
             H::PresentMode => g.present_mode = step(&PresentMode::ALL, g.present_mode, back),
             H::Antialiasing => g.fxaa = !g.fxaa,
             H::BatteryMode => g.battery = !g.battery,
+            H::RayShadows => g.ray_shadows = !g.ray_shadows,
             H::GraphicsApi => g.api = step(&GraphicsApi::ALL, g.api, back),
             H::Pacing => {
                 g.pacing = match g.pacing {
@@ -463,6 +471,7 @@ impl Item {
             Item::Horizon(H::AnimatedTextures) => g.animated_textures,
             Item::Horizon(H::Antialiasing) => g.fxaa,
             Item::Horizon(H::BatteryMode) => g.battery,
+            Item::Horizon(H::RayShadows) => g.ray_shadows,
             Item::Vanilla(Opt::ViewBobbing) => s.view_bobbing,
             Item::Vanilla(Opt::Vsync) => s.vsync,
             Item::Vanilla(Opt::Fullscreen) => s.fullscreen,
@@ -517,6 +526,7 @@ impl Item {
                     | H::Workers
                     | H::BatteryMode
                     | H::GraphicsApi
+                    | H::RayShadows
             ) | Item::Vanilla(
                 Opt::GuiScale
                     | Opt::Fullscreen

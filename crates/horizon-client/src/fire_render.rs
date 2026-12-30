@@ -20,6 +20,7 @@ pub fn flames(
     if scale <= 0.0 {
         return;
     }
+    let first = out.len();
     let origin = glam::DVec3::from(position) - camera;
     let rotation = glam::Mat3::from_rotation_y(std::f32::consts::PI - yaw.to_radians());
     let mut remaining = height / scale;
@@ -56,6 +57,7 @@ pub fn flames(
         z -= 0.03;
         index += 1;
     }
+    crate::gfx::rays::casts_nothing(&mut out[first..]);
 }
 
 #[cfg(test)]
@@ -91,8 +93,12 @@ mod tests {
             "billboard depth bias must face the camera"
         );
         assert!(
-            out.iter().all(|v| v.light == 0xf000),
+            out.iter().all(|v| v.light & 0xffff == 0xf000),
             "fire forces block light to 15 but preserves scene sky light"
+        );
+        assert!(
+            out.iter().all(|v| v.light >> 16 != 0),
+            "a flame casts no ray-traced shadow"
         );
         assert!(out.len() >= 20);
         assert!(out.iter().any(|v| v.pos[1] >= 1.8));

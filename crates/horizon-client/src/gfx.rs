@@ -74,6 +74,7 @@ mod lod;
 mod occlusion;
 mod page_runs;
 pub mod panorama;
+pub mod rays;
 mod resident;
 mod shadow_cull;
 mod stars;
@@ -236,6 +237,9 @@ pub struct Frame<'a> {
     pub entities: &'a [Vertex],
     pub weather: &'a [crate::weather::Vertex],
     pub weather_time: crate::weather::Time,
+    /// How much sunlight or moonlight reaches the ground, for ray-traced shadows: 1 under a
+    /// clear Overworld sky, 0 in full rain and in dimensions without a sun.
+    pub sunlight: f32,
     /// Horizon Extras' dynamic lights, nearest first (`dynamic_light::select`); empty when off.
     pub dynamic_lights: &'a [[f32; 4]],
     /// Cloud mesh inputs; geometry and GPU storage are retained by the renderer.
@@ -470,6 +474,8 @@ pub struct Renderer {
     entity_buffer: wgpu::Buffer,
     entity_capacity: u64,
     entity_batch: EntityBatch,
+    /// Ray-traced shadows, on a device opened for them.
+    rays: Option<rays::RayShadows>,
     group: wgpu::BindGroup,
     globals: wgpu::Buffer,
     lightmap: wgpu::Texture,
@@ -1098,6 +1104,7 @@ async fn open_device(
     _api: GraphicsApi,
     layers: u32,
     _shader_pack_requested: bool,
+    _ray_tracing: bool,
 ) -> Result<Opened> {
     let (instance, adapter, device, queue) = WEB_GPU
         .with(|slot| slot.borrow().clone())
@@ -1126,6 +1133,7 @@ async fn open_device(
     api: GraphicsApi,
     layers: u32,
     shader_pack_requested: bool,
+    ray_tracing: bool,
 ) -> Result<Opened> {
     let order = backend_order(
         api.with_env(),
@@ -1173,7 +1181,8 @@ async fn open_device(
             | (adapter.features()
                 & (wgpu::Features::INDIRECT_FIRST_INSTANCE
                     | wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
-                    | glsl_pack::device_features(shader_pack_requested)));
+                    | glsl_pack::device_features(shader_pack_requested)))
+            | rays::features(&adapter, ray_tracing);
         let driver = format!("{} {}", info.driver, info.driver_info);
         startup_step(format_args!(
             "requesting the device (driver {}) with features [{features}] and the adapter's \
@@ -1191,6 +1200,7 @@ async fn open_device(
                 label: Some("Horizon device"),
                 required_features: features,
                 required_limits: limits,
+                experimental_features: rays::experimental(features),
                 ..Default::default()
             })
             .await
@@ -1282,6 +1292,7 @@ impl Renderer {
         previous: Option<&Self>,
         api: GraphicsApi,
         shader_pack_requested: bool,
+        ray_tracing: bool,
     ) -> Result<Self> {
         let split = sprite_split();
         let grid = sprite_grid(layers, split, sprite_size);
@@ -1317,7 +1328,10 @@ impl Renderer {
                     queue: renderer.queue.clone(),
                 }
             }
-            None => open_device(&window, offscreen, api, layers, shader_pack_requested).await?,
+            None => {
+                let rays = ray_tracing;
+                open_device(&window, offscreen, api, layers, shader_pack_requested, rays).await?
+            }
         };
         let info = adapter.get_info();
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
@@ -2529,7 +2543,9 @@ impl Renderer {
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Entity vertices"),
             size: entity_capacity * std::mem::size_of::<Vertex>() as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_DST
+                | rays::blas_input(&device),
             mapped_at_creation: false,
         });
         let arena = arena::Arena::new(
@@ -2564,6 +2580,21 @@ impl Renderer {
                 },
             )
         });
+        let rays = rays::RayShadows::new(
+            &device,
+            &rays::Setup {
+                format: config.format.remove_srgb_suffix(),
+                terrain: &bindings,
+                flat: flat.as_ref().map(flat::Flat::draw_layout),
+                entity: &entity_bindings,
+                entity_vertex: &entity_vertex,
+                constants: &sprite_constants,
+                sprites: &sprite_textures[0],
+                pixels: sprite_pixels,
+                size: sprite_size,
+                layers: layers.min(split),
+            },
+        );
         let sorted_indices = arena::Arena::indices(&device, 1 << 16, flat.is_some());
         let indirect = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Section draws"),
@@ -2685,6 +2716,7 @@ impl Renderer {
             entity_buffer,
             entity_capacity,
             entity_batch: EntityBatch::default(),
+            rays,
             group,
             globals,
             lightmap,
@@ -2959,6 +2991,9 @@ impl Renderer {
             section.is_some() || (mesh.solid.is_empty() && mesh.translucent.is_empty()),
         );
         if let Some(section) = section {
+            if let Some(rays) = &mut self.rays {
+                rays.scene.upload(key, &mesh.solid);
+            }
             self.sections.insert(key, section);
         }
     }
@@ -3089,6 +3124,9 @@ impl Renderer {
         debug_assert!(self.section_copies.is_none());
         self.arena.free_retired();
         self.sorted_indices.free_retired();
+        if let Some(rays) = &mut self.rays {
+            rays.scene.submitted();
+        }
     }
     /// Draws `count` section draws from `first` with the arena and section
     /// origins bound: one indirect multi-draw, or a loop without it.
@@ -3097,13 +3135,15 @@ impl Renderer {
     /// `indirect` holds the list's draws from `base`.
     /// Draws `vertices` (whole quads, from `base_vertex` of the entity
     /// buffer) in order, each run of quads without entity.wgsl's special
-    /// overlays (6 to 12) through the pipeline that leaves their code out.
+    /// overlays (6 to 12) through the pipeline that leaves their code out
+    /// (`plain`, if given, instead of Horizon's own).
     /// The index buffer is bound.
     fn draw_entity_runs(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         vertices: &[Vertex],
         base_vertex: i32,
+        plain: Option<&wgpu::RenderPipeline>,
     ) {
         let quads = vertices.as_chunks::<4>().0;
         let mut start = 0;
@@ -3116,7 +3156,7 @@ impl Renderer {
             pass.set_pipeline(if special {
                 &self.entity_pipeline
             } else {
-                &self.plain_entity_pipeline
+                plain.unwrap_or(&self.plain_entity_pipeline)
             });
             let (first, end) = (start as u32 * 6, (start + run) as u32 * 6);
             pass.draw_indexed(first..end, base_vertex, 0..1);
@@ -3176,6 +3216,9 @@ impl Renderer {
     }
     fn release_section(&mut self, key: SectionKey) {
         if let Some(s) = self.sections.remove(key) {
+            if let Some(rays) = &mut self.rays {
+                rays.scene.remove(key);
+            }
             self.release_mesh(s);
         }
     }
@@ -3226,6 +3269,9 @@ impl Renderer {
         self.detail_columns.clear();
         self.detail_revision += 1;
         self.arena.clear();
+        if let Some(rays) = &mut self.rays {
+            rays.scene.clear();
+        }
         if let Some(flat) = &mut self.flat {
             flat.clear();
         }
@@ -4193,7 +4239,9 @@ impl Renderer {
             self.entity_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Entity vertices"),
                 size: self.entity_capacity * std::mem::size_of::<Vertex>() as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST
+                    | rays::blas_input(&self.device),
                 mapped_at_creation: false,
             });
         }
@@ -4360,6 +4408,25 @@ impl Renderer {
                 bytemuck::cast_slice(&self.draws),
             );
         }
+        // Shadow rays: this frame's structures, before the first pass. A shader pack draws its
+        // own shadows.
+        let rays = self.rays.as_mut().filter(|_| !pack_on && !frame.title);
+        let traced = rays.is_some_and(|rays| {
+            let view = rays::View {
+                camera,
+                sun_degrees: frame.sky.sun_angle,
+                sunlight: frame.sunlight,
+                sections: &self.sections,
+                arena: &self.arena,
+                entities: &self.entity_batch.combined[..entity_quads as usize * 4],
+                entity_buffer: &self.entity_buffer,
+            };
+            let gpu = (&self.device, &self.queue);
+            crate::spans::time("ray structures", || {
+                rays.scene
+                    .prepare(gpu, &mut encoder, &mut self.uploads, &view)
+            })
+        });
         let view_target = target_texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.config.format.remove_srgb_suffix()),
             ..Default::default()
@@ -4427,6 +4494,11 @@ impl Renderer {
                 cull.bind_depth(&self.device, world_depth);
             }
             let cull = self.cull.as_ref().filter(|_| culling && solid_draws > 0);
+            // With shadow rays, solid terrain is drawn as depth alone first, then in colour where
+            // it is the nearest: one ray a pixel.
+            let rays = self.rays.as_ref().filter(|_| traced);
+            let solid = rays.map_or(&self.solid, |r| &r.sections.depth);
+            let rays_flat = rays.and_then(|r| r.flat.as_ref());
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Horizon world"),
@@ -4455,13 +4527,17 @@ impl Renderer {
                     ..Default::default()
                 });
                 pass.set_bind_group(0, &self.group, &[]);
+                if let Some(rays) = rays {
+                    pass.set_bind_group(2, rays.scene.group(), &[]);
+                }
                 if frame.title {
                     self.panorama.draw(&mut pass);
                     pass.set_bind_group(0, &self.group, &[]);
                 }
                 match self.flat.as_ref().filter(|_| flat_frame) {
                     Some(flat) => {
-                        pass.set_pipeline(&flat.solid);
+                        let flat_solid = rays_flat.map_or(&flat.solid, |r| &r.depth);
+                        pass.set_pipeline(flat_solid);
                         let vertices = |p| self.arena.buffer(p);
                         match cull {
                             // As below: phase 1, the test, then phase 2's draws
@@ -4475,7 +4551,10 @@ impl Renderer {
                                 pass =
                                     world_pass_after_culling(&mut encoder, world_view, world_depth);
                                 pass.set_bind_group(0, &self.group, &[]);
-                                pass.set_pipeline(&flat.solid);
+                                if let Some(rays) = rays {
+                                    pass.set_bind_group(2, rays.scene.group(), &[]);
+                                }
+                                pass.set_pipeline(flat_solid);
                                 flat.draw_phase2(&mut pass, vertices);
                             }
                             None => flat.draw(&mut pass, &flat.calls[..flat.solid_calls], vertices),
@@ -4484,7 +4563,7 @@ impl Renderer {
                         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     }
                     None => {
-                        pass.set_pipeline(&self.solid);
+                        pass.set_pipeline(solid);
                         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_vertex_buffer(1, self.instances.slice(..));
                         match cull {
@@ -4500,7 +4579,10 @@ impl Renderer {
                                 pass =
                                     world_pass_after_culling(&mut encoder, world_view, world_depth);
                                 pass.set_bind_group(0, &self.group, &[]);
-                                pass.set_pipeline(&self.solid);
+                                if let Some(rays) = rays {
+                                    pass.set_bind_group(2, rays.scene.group(), &[]);
+                                }
+                                pass.set_pipeline(solid);
                                 pass.set_index_buffer(
                                     self.indices.slice(..),
                                     wgpu::IndexFormat::Uint32,
@@ -4519,6 +4601,41 @@ impl Renderer {
                             }
                         }
                     }
+                }
+                if let Some(rays) = rays {
+                    match self.flat.as_ref().filter(|_| flat_frame) {
+                        Some(flat) => {
+                            let vertices = |p| self.arena.buffer(p);
+                            pass.set_pipeline(&rays_flat.expect("flat ray pipelines").solid);
+                            let first = if cull.is_some() {
+                                flat.draw_phase2(&mut pass, vertices);
+                                flat.phase1_calls
+                            } else {
+                                flat.solid_calls
+                            };
+                            flat.draw(&mut pass, &flat.calls[..first], vertices);
+                        }
+                        None => {
+                            pass.set_pipeline(&rays.sections.solid);
+                            pass.set_vertex_buffer(1, self.instances.slice(..));
+                            let first = if let Some(cull) = cull {
+                                let rest = solid_draws - phase1_draws;
+                                let phase2 = &cull.phase2;
+                                self.draw_sections(
+                                    &mut pass,
+                                    phase2,
+                                    phase1_draws,
+                                    phase1_draws,
+                                    rest,
+                                );
+                                phase1_draws
+                            } else {
+                                solid_draws
+                            };
+                            self.draw_sections(&mut pass, &self.indirect, 0, 0, first);
+                        }
+                    }
+                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 // LevelRenderer: no sky inside lava or powder snow (sky fog ends within 2 blocks).
                 let sky_visible = match frame.fog {
@@ -4563,7 +4680,8 @@ impl Renderer {
                     pass.set_bind_group(0, &self.entity_group, &[]);
                     pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
                     let entities = &self.entity_batch.combined[..entity_quads as usize * 4];
-                    self.draw_entity_runs(&mut pass, entities, 0);
+                    let plain = rays.map(|r| &r.entity);
+                    self.draw_entity_runs(&mut pass, entities, 0, plain);
                     pass.set_bind_group(0, &self.group, &[]);
                 }
                 self.weather.draw(&mut pass, &self.entity_group);
@@ -4575,7 +4693,8 @@ impl Renderer {
                     pass.draw_indexed(0..crumbling_quads * 6, (entity_quads * 4) as i32, 0..1);
                     pass.set_bind_group(0, &self.group, &[]);
                 }
-                if shadow_quads > 0 {
+                // Vanilla's round shadows, where rays don't cast real ones.
+                if shadow_quads > 0 && rays.is_none() {
                     pass.set_pipeline(&self.shadow_blob_pipeline);
                     pass.set_bind_group(0, &self.entity_group, &[]);
                     pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
@@ -4629,7 +4748,7 @@ impl Renderer {
                 }
                 match self.flat.as_ref().filter(|_| flat_frame) {
                     Some(flat) => {
-                        pass.set_pipeline(&flat.translucent);
+                        pass.set_pipeline(rays_flat.map_or(&flat.translucent, |r| &r.translucent));
                         flat.draw(&mut pass, &flat.calls[flat.solid_calls..], |p| {
                             self.arena.buffer(p)
                         });
@@ -4637,7 +4756,9 @@ impl Renderer {
                         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     }
                     None => {
-                        pass.set_pipeline(&self.translucent);
+                        pass.set_pipeline(
+                            rays.map_or(&self.translucent, |r| &r.sections.translucent),
+                        );
                         pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.set_vertex_buffer(1, self.instances.slice(..));
                         self.draw_sections(
@@ -4737,6 +4858,7 @@ impl Renderer {
                 &mut pass,
                 frame.hand,
                 ((world_quads + additive_quads) * 4) as i32,
+                None,
             );
         }
         if !frame.screen.is_empty() {
@@ -5180,6 +5302,8 @@ mod tests {
             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
             &mut files,
         );
+        // Parts of the shaders `rays` puts together, which its own tests check.
+        files.retain(|f| !f.parent().is_some_and(|dir| dir.ends_with("rays")));
         assert!(files.len() >= 10, "{files:?}");
         for path in files {
             let text = horizon_core::fs::read_to_string(&path).unwrap();

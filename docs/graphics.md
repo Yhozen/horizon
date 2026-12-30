@@ -9,7 +9,7 @@ Horizon's graphics settings are two screens built from vanilla's widgets, opened
 
 Vanilla's own settings (render distance, FOV, framerate, VSync, GUI scale, smooth lighting...) stay where vanilla has them, in Video Settings; both screens leave them out.
 
-Every row has a one-line description and its cost in frame time (none, low, medium, high, or saves time for culling that makes frames faster), and applies at once, except worker threads, which apply at the next start. A preset sets the quality settings together; changing one of them turns it into Custom. Display preferences (FOV, framerate, VSync, GUI scale, fullscreen, present mode, pacing) leave the preset as it is.
+Every row has a one-line description and its cost in frame time (none, low, medium, high, or saves time for culling that makes frames faster), and applies at once, except worker threads and [ray-traced shadows](ray-tracing.md), which apply at the next start. A preset sets the quality settings together; changing one of them turns it into Custom. Display preferences (FOV, framerate, VSync, GUI scale, fullscreen, present mode, pacing) leave the preset as it is.
 
 ![Video Settings, with Horizon's buttons at the top](media/settings-simple.png)
 ![Advanced Graphics](media/settings-advanced.png)
@@ -19,7 +19,7 @@ Every row has a one-line description and its cost in frame time (none, low, medi
 | Rendering | render distance, simulation distance, entity distance | `options.txt` (vanilla keys) |
 | | LOD distance, cave culling, chunk updates per frame | `horizon-graphics.txt` |
 | Quality | smooth lighting, mipmap levels, biome blend, clouds, cloud distance, weather radius, particles, entity shadows, cutout leaves | `options.txt` |
-| | sky, fog, weather, animated textures | `horizon-graphics.txt` |
+| | sky, fog, weather, animated textures, ray-traced shadows | `horizon-graphics.txt` |
 | Display | FOV, max framerate, VSync, fullscreen, GUI scale | `options.txt` |
 | | resolution scale, anti-aliasing (FXAA), present mode, frame pacing | `horizon-graphics.txt` |
 | Performance | battery mode, worker threads, upload budget per frame | `horizon-graphics.txt` |
