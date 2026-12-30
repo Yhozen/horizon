@@ -51,6 +51,9 @@ impl<T> Resident<T> {
     pub fn contains(&self, key: SectionKey) -> bool {
         self.slots.contains_key(&key)
     }
+    pub fn find(&self, key: SectionKey) -> Option<&T> {
+        self.slots.get(&key).map(|&slot| self.get(slot))
+    }
     pub fn values(&self) -> impl Iterator<Item = &T> {
         self.items.iter().map(|(_, v)| v)
     }
@@ -153,7 +156,7 @@ pub(super) fn origin(key: SectionKey, camera: DVec3) -> DVec3 {
 }
 
 /// The camera's chunk column.
-fn camera_column(camera: DVec3) -> (i32, i32) {
+pub(super) fn camera_column(camera: DVec3) -> (i32, i32) {
     (
         (camera.x.floor() as i32) >> 4,
         (camera.z.floor() as i32) >> 4,

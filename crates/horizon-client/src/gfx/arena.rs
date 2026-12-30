@@ -106,6 +106,10 @@ impl Arena {
         };
         Self::with_usage(device, 4, capacity, usage)
     }
+    /// Shadow rays' cut-out quads (`rays`), 16 bytes each.
+    pub fn cutouts(device: &wgpu::Device, capacity: u64) -> Self {
+        Self::with_usage(device, 16, capacity, wgpu::BufferUsages::STORAGE)
+    }
     fn with_usage(
         device: &wgpu::Device,
         stride: u64,
@@ -113,6 +117,8 @@ impl Arena {
         usage: wgpu::BufferUsages,
     ) -> Self {
         let bytes = page_bytes(&device.limits());
+        // Structures for shadow rays are built from the vertices.
+        let usage = usage | super::rays::blas_input(device);
         let page_limit = (bytes / stride) / GRAIN * GRAIN;
         let capacity = capacity.next_multiple_of(GRAIN).min(page_limit);
         Self {

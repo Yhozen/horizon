@@ -255,6 +255,8 @@ pub struct Graphics {
     pub battery: bool,
     /// The graphics API (Windows only; see `GraphicsApi`).
     pub api: GraphicsApi,
+    /// Shadows of the sun and moon traced with the GPU's ray queries (`gfx::rays`). Next start.
+    pub ray_shadows: bool,
 }
 impl Default for Graphics {
     fn default() -> Self {
@@ -279,6 +281,7 @@ impl Default for Graphics {
             fxaa: false,
             battery: false,
             api: GraphicsApi::Auto,
+            ray_shadows: false,
         }
     }
 }
@@ -329,6 +332,7 @@ impl Graphics {
                 "resolutionScale" => g.resolution_scale = number(g.resolution_scale).clamp(50, 200),
                 "fxaa" => g.fxaa = flag(g.fxaa),
                 "batteryMode" => g.battery = flag(g.battery),
+                "rayTracedShadows" => g.ray_shadows = flag(g.ray_shadows),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "overlay" => {
                     g.overlay = match value {
@@ -344,7 +348,7 @@ impl Graphics {
     }
     pub fn serialize(&self) -> String {
         format!(
-            "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\ncullLeaves:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\n",
+            "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\ncullLeaves:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\nbatteryMode:{}\ngraphicsApi:{}\nrayTracedShadows:{}\n",
             self.preset.name(),
             self.lod_distance,
             self.far_detail.name(),
@@ -372,6 +376,7 @@ impl Graphics {
             bool_text(self.fxaa),
             bool_text(self.battery),
             self.api.name(),
+            bool_text(self.ray_shadows),
         )
     }
     pub fn save(&self, dir: &Path) {
@@ -469,6 +474,7 @@ mod tests {
             fxaa: true,
             battery: true,
             api: GraphicsApi::Dx12,
+            ray_shadows: true,
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         assert_eq!(Graphics::parse(""), Graphics::default());

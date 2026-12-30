@@ -1289,6 +1289,7 @@ dependencies = [
  "horizon-mods",
  "horizon-open-content",
  "horizon-protocol",
+ "horizon-ray-query",
  "horizon-server-files",
  "horizon-telemetry",
  "horizon-theme",
@@ -1452,6 +1453,13 @@ dependencies = [
  "sha1",
  "sha2",
  "web-time",
+]
+
+[[package]]
+name = "horizon-ray-query"
+version = "0.1.0"
+dependencies = [
+ "wgpu",
 ]
 
 [[package]]

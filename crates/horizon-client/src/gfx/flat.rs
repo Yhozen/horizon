@@ -358,6 +358,10 @@ impl Flat {
                 .max(1),
         }
     }
+    /// Group 1 of the pipelines that draw flat.
+    pub fn draw_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.draw_layout
+    }
     /// A section uploaded to `vertices` vertices from `start` of `page`: its
     /// id, which its blocks now name (written through `uploads` in `encoder`).
     pub fn add(
