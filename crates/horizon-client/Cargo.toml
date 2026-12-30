@@ -101,6 +101,7 @@ controllers = ["dep:gilrs", "dep:horizon-dualsense"]
 mods = ["horizon-mods/runtime"]
 # Records the call sites of mob random draws (`mob_ai_probe` traces).
 rng-trace = ["horizon-core/rng-trace"]
+packed-data = ["horizon-core/packed-data"]
 
 # Its own name, not `probe`: Cargo copies every crate's examples into one target/<profile>/examples.
 [[example]]

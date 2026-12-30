@@ -9,6 +9,9 @@ description = "Horizon simulation foundations for the pinned vanilla Java Editio
 [features]
 # Records the call sites of LegacyRandom draws (mob AI parity debugging).
 rng-trace = []
+# The prepared resources read from one packed file beside their folder's name (fs::mount_packed): for
+# a host where opening each of 23,000 small files is slow. Everything else stays std::fs.
+packed-data = []
 
 [dependencies]
 # std::time on native; the page clock in the browser build (WEB.md), where std's panics.

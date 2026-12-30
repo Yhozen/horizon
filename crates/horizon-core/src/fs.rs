@@ -6,8 +6,13 @@
 //! `Path::exists`, `is_file` and `is_dir` go through `std::fs` too, so code calls
 //! [`PathExt`]'s `exists_vfs`, `is_file_vfs` and `is_dir_vfs` instead.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "packed-data")))]
 pub use std::fs::*;
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "packed-data"))]
+mod packed;
+#[cfg(all(not(target_arch = "wasm32"), feature = "packed-data"))]
+pub use packed::*;
 
 #[cfg(target_arch = "wasm32")]
 pub use web::*;
