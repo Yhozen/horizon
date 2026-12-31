@@ -53,10 +53,13 @@ fn ray_normal(dx: vec3<f32>, dy: vec3<f32>, pos: vec3<f32>) -> vec3<f32> {
     let n = cross(dx, dy);
     return select(n, -n, dot(n, pos) > 0.0);
 }
-// Only where `fs_solid_depth` left this very surface: see-through texels are out already.
+// Only at the depth `fs_solid_depth` left, so hidden surfaces trace no ray. A quad may lie on another
+// at that very depth, as the grass on a grass block's side does: its see-through texels are clear, and
+// the pipeline blends them away. A `discard` here costs an M1 an eighth of its frames.
 @fragment fn fs_solid_rays(in: RayTerrainOut) -> @location(0) vec4<f32> {
     let texel = sprite(in.uv, in.layer & 0x7fffu, in.tile);
     let normal = ray_normal(dpdx(in.pos), dpdy(in.pos), in.pos);
+    if texel.a * in.color.a < 0.5 && (in.layer & 0x8000u) == 0u { return vec4(0.0); }
     let color = texel.rgb * ray_terrain_color(in, normal);
     return apply_fog(vec4(color, 1.0), in.spherical, in.cylindrical);
 }
