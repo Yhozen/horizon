@@ -189,16 +189,12 @@ impl RayShadows {
             };
             use wgpu::{BlendState, ColorWrites as Color, CompareFunction::*};
             let [rays, depth] = entries;
+            let blend = Some(BlendState::ALPHA_BLENDING);
             Terrain {
                 depth: make(depth, "fs_solid_depth", GreaterEqual, Color::empty(), None),
-                solid: make(rays, "fs_solid_rays", Equal, Color::ALL, None),
-                translucent: make(
-                    rays,
-                    "fs_translucent_rays",
-                    GreaterEqual,
-                    Color::ALL,
-                    Some(BlendState::ALPHA_BLENDING),
-                ),
+                // Blended for the see-through texels of a quad that lies on another.
+                solid: make(rays, "fs_solid_rays", Equal, Color::ALL, blend),
+                translucent: make(rays, "fs_translucent_rays", GreaterEqual, Color::ALL, blend),
             }
         };
         let flat = s.flat.map(|draws| {
@@ -302,6 +298,8 @@ impl Draw<'_> {
     }
 }
 
+#[cfg(test)]
+mod draw_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
